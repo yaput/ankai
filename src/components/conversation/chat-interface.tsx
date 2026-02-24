@@ -177,8 +177,8 @@ function MessageBubble({
           <FuriganaText text={message.contentText} />
         </div>
 
-        {/* Audio playback for assistant messages */}
-        {!isUser && message.contentAudioUrl && (
+        {/* Audio playback for assistant messages — always shown so user can replay */}
+        {!isUser && (
           <Button
             variant="ghost"
             size="sm"
@@ -186,8 +186,8 @@ function MessageBubble({
             onClick={onPlayAudio}
             disabled={isSpeaking}
           >
-            <Volume2 className="mr-1 h-3 w-3" />
-            {isSpeaking ? "Playing..." : "Play"}
+            <Volume2 className={cn("mr-1 h-3 w-3", isSpeaking && "animate-pulse")} />
+            {isSpeaking ? "Playing..." : "Replay"}
           </Button>
         )}
 

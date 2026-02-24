@@ -7,7 +7,7 @@ interface UseAudioPlaybackReturn {
   duration: number;
   currentTime: number;
   play: (src: string) => void;
-  playFromBuffer: (buffer: ArrayBuffer, mimeType?: string) => void;
+  playFromBuffer: (buffer: ArrayBuffer, mimeType?: string) => Promise<void>;
   stop: () => void;
   pause: () => void;
   resume: () => void;
@@ -93,22 +93,33 @@ export function useAudioPlayback(): UseAudioPlaybackReturn {
 
   const play = useCallback(
     (src: string) => {
-      const audio = new Audio(src);
-      setupAudio(audio);
-      audio.play().catch(() => setIsPlaying(false));
+      const el = new Audio(src);
+      setupAudio(el);
+      el.play().catch((err) => {
+        console.warn("Audio play() rejected:", err);
+        setIsPlaying(false);
+      });
     },
     [setupAudio]
   );
 
   const playFromBuffer = useCallback(
-    (buffer: ArrayBuffer, mimeType: string = "audio/mp3") => {
+    async (buffer: ArrayBuffer, mimeType: string = "audio/mpeg"): Promise<void> => {
       const blob = new Blob([buffer], { type: mimeType });
       const url = URL.createObjectURL(blob);
+
+      // setupAudio revokes the previous objectUrlRef, so set the new URL *after* setup
+      const el = new Audio();
+      setupAudio(el);
       objectUrlRef.current = url;
 
-      const audio = new Audio(url);
-      setupAudio(audio);
-      audio.play().catch(() => setIsPlaying(false));
+      el.src = url;
+      try {
+        await el.play();
+      } catch (err) {
+        console.warn("Audio play() rejected:", err);
+        setIsPlaying(false);
+      }
     },
     [setupAudio]
   );

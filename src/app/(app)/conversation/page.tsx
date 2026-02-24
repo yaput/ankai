@@ -20,6 +20,48 @@ export default function ConversationPage() {
   });
   const audio = useAudioPlayback();
 
+  /**
+   * Fetch TTS for Japanese text and play it immediately.
+   * Strips the "EN: ..." translation line before sending to TTS.
+   */
+  const speakText = useCallback(
+    async (text: string) => {
+      try {
+        // Strip English translation line ("EN: ...") so only Japanese is spoken
+        const japaneseOnly = text
+          .split("\n")
+          .filter((line) => !line.startsWith("EN:"))
+          .join("\n")
+          .replace(/<!--VOCAB:.*?-->/g, "")
+          .trim();
+
+        if (!japaneseOnly) return;
+
+        store.setSpeaking(true);
+        const res = await fetch("/api/voice/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: japaneseOnly,
+            tier: store.tier,
+          }),
+        });
+
+        if (!res.ok) throw new Error(`TTS failed: ${res.status}`);
+
+        const arrayBuffer = await res.arrayBuffer();
+        // playFromBuffer resolves when play() starts; audio hook tracks isPlaying state
+        await audio.playFromBuffer(arrayBuffer, "audio/mpeg");
+      } catch (err) {
+        console.error("TTS auto-play failed:", err);
+      } finally {
+        // Reset speaking flag — actual isPlaying state is managed by the audio hook
+        store.setSpeaking(false);
+      }
+    },
+    [store, audio],
+  );
+
   const scenarios = trpc.conversation.getAvailableScenarios.useQuery({});
   const startConversation = trpc.conversation.start.useMutation();
   const sendMessageMutation = trpc.conversation.sendMessage.useMutation();
@@ -79,7 +121,7 @@ export default function ConversationPage() {
 
         store.startSession(result.sessionId, scenario.displayName, scenario.tier);
 
-        // Add the opening message from the assistant
+        // Add the opening message from the assistant and auto-play TTS
         if (result.message) {
           store.addMessage({
             id: result.message.id,
@@ -87,12 +129,14 @@ export default function ConversationPage() {
             contentText: result.message.contentText,
             createdAt: result.message.createdAt,
           });
+          // Auto-play the assistant's opening message
+          void speakText(result.message.contentText);
         }
       } catch (err) {
         console.error("Failed to start conversation:", err);
       }
     },
-    [startConversation, store],
+    [startConversation, store, speakText],
   );
 
   const handleSendMessage = useCallback(async () => {
@@ -126,6 +170,9 @@ export default function ConversationPage() {
 
       store.addMessage(assistantMessage);
 
+      // Auto-play the assistant's response
+      void speakText(result.assistantMessage.contentText);
+
       // Track vocab usage
       if (result.vocabUsed.length > 0) {
         store.addVocabUsage(result.vocabUsed);
@@ -141,7 +188,7 @@ export default function ConversationPage() {
     } finally {
       store.setProcessing(false);
     }
-  }, [store, sendMessageMutation]);
+  }, [store, sendMessageMutation, speakText]);
 
   const handleEndConversation = useCallback(async () => {
     if (!store.sessionId) return;
@@ -167,28 +214,9 @@ export default function ConversationPage() {
       }
 
       // Otherwise, request TTS from the API
-      try {
-        store.setSpeaking(true);
-        const res = await fetch("/api/voice/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: msg.contentText,
-            tier: store.tier,
-          }),
-        });
-
-        if (!res.ok) throw new Error(`TTS failed: ${res.status}`);
-
-        const arrayBuffer = await res.arrayBuffer();
-        audio.playFromBuffer(arrayBuffer, "audio/mpeg");
-      } catch (err) {
-        console.error("TTS playback failed:", err);
-      } finally {
-        store.setSpeaking(false);
-      }
+      await speakText(msg.contentText);
     },
-    [store, audio],
+    [store, audio, speakText],
   );
 
   // Scenario selection view
