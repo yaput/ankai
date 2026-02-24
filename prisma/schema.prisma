@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth ────────────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  passwordHash  String?
+  image         String?
+  tier          Tier      @default(FREE)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts             Account[]
+  sessions             Session[]
+  decks                Deck[]
+  reviewSessions       ReviewSession[]
+  conversationSessions ConversationSession[]
+  dailyStats           DailyStats[]
+  settings             UserSettings?
+}
+
+model UserSettings {
+  id            String  @id @default(cuid())
+  userId        String  @unique
+  sessionSize   Int     @default(20)
+  dailyGoal     Int     @default(50)
+  autoPlayAudio Boolean @default(false)
+  showFurigana  Boolean @default(true)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Deck & Cards ────────────────────────────────────────────────────────────
+
+model Deck {
+  id         String   @id @default(cuid())
+  userId     String
+  name       String
+  sourceFile String
+  totalCards Int
+  importedAt DateTime @default(now())
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cards Card[]
+
+  @@index([userId])
+}
+
+model Card {
+  id                 String   @id @default(cuid())
+  deckId             String
+  kanji              String
+  reading            String   // hiragana
+  meaning            String
+  exampleSentence    String?
+  exampleTranslation String?
+  imageUrl           String?
+  audioUrl           String?
+  tags               String[] // PostgreSQL array
+  sortOrder          Int
+
+  deck                        Deck                      @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  progress                    CardProgress?
+  reviewLogs                  ReviewLog[]
+  conversationVocabUsages     ConversationVocabUsage[]
+
+  @@index([deckId])
+  @@index([kanji])
+}
+
+model CardProgress {
+  id              String    @id @default(cuid())
+  cardId          String    @unique
+  userId          String
+  state           CardState @default(NEW)
+  easeFactor      Float     @default(2.5)
+  intervalDays    Float     @default(0)
+  nextReviewAt    DateTime  @default(now())
+  reviewCount     Int       @default(0)
+  totalReviews    Int       @default(0)
+  llmMasteryScore Float     @default(0)   // 0.0-1.0
+  readingAccuracy Int       @default(0)   // 0-100
+  meaningAccuracy Int       @default(0)   // 0-100
+  productionScore Int       @default(0)   // 0-100
+  avgResponseMs   Int       @default(0)
+  errorPatterns   Json      @default("[]") // JSONB array of error pattern strings
+  lastReviewedAt  DateTime?
+  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime  @default(now())
+
+  card Card @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, nextReviewAt])
+  @@index([nextReviewAt])
+  @@index([state])
+}
+
+// ─── Review Sessions ─────────────────────────────────────────────────────────
+
+model ReviewSession {
+  id            String    @id @default(cuid())
+  userId        String
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+  cardsReviewed Int       @default(0)
+  accuracyRate  Float?
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reviewLogs ReviewLog[]
+
+  @@index([userId])
+  @@index([startedAt])
+}
+
+model ReviewLog {
+  id             String       @id @default(cuid())
+  sessionId      String
+  cardId         String
+  responseType   ResponseType
+  userResponse   String
+  llmEvaluation  Json         // { score, feedback, confusion_pattern }
+  score          Int          // 1-5
+  responseTimeMs Int
+  createdAt      DateTime     @default(now())
+
+  session ReviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  card    Card          @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([cardId])
+  @@index([createdAt])
+}
+
+// ─── Conversation Sessions ───────────────────────────────────────────────────
+
+model ConversationSession {
+  id             String    @id @default(cuid())
+  userId         String
+  scenario       String
+  difficultyTier Int       @default(1)
+  startedAt      DateTime  @default(now())
+  endedAt        DateTime?
+
+  user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages    Message[]
+  vocabUsages ConversationVocabUsage[]
+
+  @@index([userId])
+  @@index([startedAt])
+}
+
+model Message {
+  id                    String      @id @default(cuid())
+  conversationSessionId String
+  role                  MessageRole
+  contentText           String      @db.Text
+  contentAudioUrl       String?
+  pronunciationFeedback Json?       // JSONB
+  createdAt             DateTime    @default(now())
+
+  conversationSession ConversationSession @relation(fields: [conversationSessionId], references: [id], onDelete: Cascade)
+
+  @@index([conversationSessionId])
+  @@index([createdAt])
+}
+
+model ConversationVocabUsage {
+  id                    String  @id @default(cuid())
+  conversationSessionId String
+  cardId                String
+  usedCorrectly         Boolean
+  context               String?
+
+  conversationSession ConversationSession @relation(fields: [conversationSessionId], references: [id], onDelete: Cascade)
+  card                Card                @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([conversationSessionId])
+  @@index([cardId])
+}
+
+// ─── Analytics ───────────────────────────────────────────────────────────────
+
+model DailyStats {
+  id                  String   @id @default(cuid())
+  userId              String
+  date                DateTime @db.Date
+  cardsReviewed       Int      @default(0)
+  cardsMastered       Int      @default(0)
+  conversationMinutes Float    @default(0)
+  streakCount         Int      @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId])
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Tier {
+  FREE
+  PRO
+}
+
+enum CardState {
+  NEW
+  LEARNING
+  REVIEW
+  MASTERED
+}
+
+enum ResponseType {
+  READING
+  MEANING
+  SENTENCE
+  RATING
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
